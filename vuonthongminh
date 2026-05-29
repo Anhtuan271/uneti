@@ -1,0 +1,154 @@
+#define BLYNK_TEMPLATE_ID   "TMPL6IjkWGDwp"
+#define BLYNK_TEMPLATE_NAME "VUON THONG MINH"
+#define BLYNK_AUTH_TOKEN    "hR4gKjM0YrmJIiq5r4HC5HH5TKukG_JG"
+
+#include <ESP8266WiFi.h>
+#include <BlynkSimpleEsp8266.h>
+#include <Wire.h>
+#include <DHT.h>
+#include <BH1750.h>
+#include <LiquidCrystal_I2C.h>
+#include <Servo.h> 
+
+#define DHTPIN        D7    
+#define DHTTYPE       DHT11 
+#define LED_STATUS    D3
+#define BOM_PIN       D4    
+#define DEN_PIN       D5    
+#define COI_PIN       D6    
+#define SERVO_PIN     D8    
+#define DO_AM_DAT_PIN A0    
+
+const int   NGUONG_DAT_KHO  = 300; 
+const float NGUONG_ANH_SANG = 50.0;
+const float NGUONG_NHIET_DO = 33.0; 
+
+char auth[] = BLYNK_AUTH_TOKEN;
+char ssid[] = "Tuan123";
+char pass[] = "12345678";
+
+DHT dht(DHTPIN, DHTTYPE);
+BH1750 lightMeter;
+LiquidCrystal_I2C lcd(0x27, 16, 2);
+Servo MAICHE;
+
+unsigned long thoiGianTruocCamBien = 0;
+unsigned long thoiGianTruocLCD = 0;
+const long intervalCamBien = 2000; 
+const long intervalLCD = 3000;    
+
+float NHIET_DO = 0, DO_AM = 0, DO_SANG = 0;
+int DO_AM_DAT = 0;
+bool trangLCD = 0;
+
+bool cheDoAuto = true; 
+bool trangThaiBom = false;  
+bool trangThaiDen = false;  
+bool trangThaimaiche = false;  
+
+BLYNK_WRITE(V7) { cheDoAuto = param.asInt(); }
+BLYNK_WRITE(V5) { if(!cheDoAuto) trangThaiBom = param.asInt(); }
+BLYNK_WRITE(V6) { if(!cheDoAuto) trangThaiDen = param.asInt(); }
+BLYNK_WRITE(V4) { if(!cheDoAuto) trangThaimaiche = param.asInt(); }
+
+void setup() {
+  Serial.begin(115200);
+
+  pinMode(BOM_PIN, OUTPUT);
+  pinMode(DEN_PIN, OUTPUT);
+  pinMode(LED_STATUS, OUTPUT);
+  pinMode(COI_PIN, OUTPUT);
+
+  digitalWrite(BOM_PIN, LOW);
+  digitalWrite(DEN_PIN, LOW);
+  digitalWrite(LED_STATUS, LOW);
+  digitalWrite(COI_PIN, LOW);
+
+  MAICHE.attach(SERVO_PIN);
+  MAICHE.write(0);
+
+  Wire.begin(D2, D1); 
+  dht.begin();
+  lightMeter.begin(BH1750::CONTINUOUS_HIGH_RES_MODE);
+
+  lcd.init();
+  lcd.backlight();
+  lcd.setCursor(0, 0);
+  lcd.print(" XIN CHAO ");
+  lcd.setCursor(0, 1);
+  lcd.print("VUI LONG KET NOI WIFI.");
+
+  Blynk.begin(auth, ssid, pass);
+  
+  lcd.clear();
+  lcd.setCursor(0, 0);
+  lcd.print("SYSTEM READY!");
+  digitalWrite(COI_PIN, HIGH); delay(200); digitalWrite(COI_PIN, LOW);
+}
+
+void loop() {
+  Blynk.run();
+
+  unsigned long thoiGianHienTai = millis();
+
+  if (thoiGianHienTai - thoiGianTruocCamBien >= intervalCamBien) {
+    thoiGianTruocCamBien = thoiGianHienTai;
+
+    DO_AM = dht.readHumidity();
+    NHIET_DO = dht.readTemperature();
+    DO_SANG = lightMeter.readLightLevel();
+    DO_AM_DAT = analogRead(DO_AM_DAT_PIN);
+
+    if (isnan(DO_AM) || isnan(NHIET_DO)) {
+      NHIET_DO = 0; DO_AM = 0;
+    }
+
+    Blynk.virtualWrite(V0, NHIET_DO);
+    Blynk.virtualWrite(V1, DO_AM);
+    Blynk.virtualWrite(V2, DO_SANG);
+    Blynk.virtualWrite(V3, DO_AM_DAT);
+
+    if (cheDoAuto) {
+      if (DO_AM_DAT >= NGUONG_DAT_KHO) trangThaiBom = true;
+      else trangThaiBom = false;
+
+      if (DO_SANG < NGUONG_ANH_SANG) trangThaiDen = true;
+      else trangThaiDen = false;
+
+      if (NHIET_DO > NGUONG_NHIET_DO) {
+        trangThaimaiche = true;
+        digitalWrite(COI_PIN, HIGH); 
+      } else {
+        trangThaimaiche = false;
+        digitalWrite(COI_PIN, LOW);
+      }
+
+      Blynk.virtualWrite(V5, trangThaiBom);
+      Blynk.virtualWrite(V6, trangThaiDen);
+      Blynk.virtualWrite(V4, trangThaimaiche);
+    }
+
+    digitalWrite(BOM_PIN, trangThaiBom ? HIGH : LOW);
+    digitalWrite(LED_STATUS, trangThaiDen ? HIGH : LOW);
+    digitalWrite(DEN_PIN, trangThaiDen ? HIGH : LOW);
+    MAICHE.write(trangThaimaiche ? 180 : 0);
+  }
+
+  if (thoiGianHienTai - thoiGianTruocLCD >= intervalLCD) {
+    thoiGianTruocLCD = thoiGianHienTai;
+    trangLCD = !trangLCD;
+    lcd.clear();
+  }
+
+  if (trangLCD == 0) {
+    lcd.setCursor(0, 0);
+    lcd.print("NHIET_DO: "); lcd.print((int)NHIET_DO); lcd.print((char)223); lcd.print("C  ");
+    lcd.setCursor(0, 1);
+    lcd.print("DO_AM: "); lcd.print((int)DO_AM); lcd.print("%   ");
+  } else {
+    lcd.setCursor(0, 0);
+    lcd.print("Light: "); lcd.print((int)DO_SANG); lcd.print(" Lx  ");
+    lcd.setCursor(0, 1);
+    lcd.print("DO_AM_DAT: "); lcd.print(DO_AM_DAT); lcd.print("    ");
+  }
+}
